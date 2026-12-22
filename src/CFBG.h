@@ -7,9 +7,9 @@
 #ifndef _CFBG_H_
 #define _CFBG_H_
 
-#include "SharedDefines.h"
 #include "DBCEnums.h"
 #include "ObjectGuid.h"
+#include "SharedDefines.h"
 #include <array>
 #include <mutex>
 #include <optional>
