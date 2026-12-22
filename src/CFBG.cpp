@@ -1047,8 +1047,17 @@ void CFBG::UpdatePendingLanguageSpell(Player* player)
     if (!langDesc || player->HasSpell(langDesc->spell_id))
         return;
 
-    player->SendLearnPacket(langDesc->spell_id,
-        GetShownFake(player) != nullptr);
+    bool const isShown = GetShownFake(player) != nullptr;
+    player->SendLearnPacket(langDesc->spell_id, isShown);
+    if (isShown)
+        return;
+
+    // The chat box leaves the removed language only on a learned one, so show
+    // the player's own again. Needed when no loading screen follows.
+    LanguageDesc const* ownLangDesc =
+        GetLanguageDescByID(GetTeamLanguage(realTeam));
+    if (ownLangDesc && player->HasSpell(ownLangDesc->spell_id))
+        player->SendLearnPacket(ownLangDesc->spell_id, true);
 }
 
 void CFBG::ClearPendingLanguageSpell(Player* player)
