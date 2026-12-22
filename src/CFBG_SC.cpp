@@ -6,6 +6,7 @@
 #include "CFBG.h"
 #include "Battlefield.h"
 #include "BattlefieldMgr.h"
+#include "BattlegroundQueue.h"
 #include "Chat.h"
 #include "Group.h"
 #include "ObjectAccessor.h"
@@ -15,7 +16,6 @@
 #include "ScriptMgr.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
-#include "BattlegroundQueue.h"
 
 // CFBG custom script
 class CFBG_BG : public BGScript
@@ -133,6 +133,7 @@ public:
     void OnPlayerLogout(Player* player) override
     {
         sCFBG->ClearPendingLanguageSpell(player);
+        sCFBG->ClearItemDataSession(player);
 
         if (!sCFBG->IsEnableSystem() || !sCFBG->IsPlayerFake(player))
             return;
@@ -151,8 +152,10 @@ public:
             if (!bf->IsWarTime())
             {
                 sCFBG->ClearFakePlayer(player);
-                // The restore above queued a language spell for this player.
+                // The restore above queued a language spell for this player
+                // and stored their session.
                 sCFBG->ClearPendingLanguageSpell(player);
+                sCFBG->ClearItemDataSession(player);
             }
             else
                 sCFBG->DropFakePlayerRecord(player);
@@ -240,6 +243,8 @@ public:
         if (fake && fake->ShownSession != player->GetSession())
             sCFBG->RefreshShownFake(player);
 
+        // The fake may be gone by then, so this one doesn't need it shown.
+        sCFBG->UpdateItemDataSession(player);
         sCFBG->UpdatePendingLanguageSpell(player);
     }
 
@@ -367,13 +372,15 @@ public:
     bool ShouldTrackValuesUpdatePosByIndex(Unit const* unit,
         uint8 /*updateType*/, uint16 index) override
     {
-        if (!sCFBG->IsEnableSystem() || !unit->IsPlayer())
+        if (!unit->IsPlayer())
             return false;
 
+        // Even while disabled: a live disable clears the fakes, and their
+        // language spell waits for the real race to go out.
         if (index == UNIT_FIELD_BYTES_0)
             return true;
 
-        if (!IsSkillIndex(index))
+        if (!sCFBG->IsEnableSystem() || !IsSkillIndex(index))
             return false;
 
         Player const* player = unit->ToPlayer();
@@ -451,9 +458,9 @@ public:
         if (!player || !sCFBG->IsEnableSystem() || !sCFBG->GetShownFake(player))
             return true;
 
-        // Only own items are restored later, so leave any other (links,
-        // inspected players) as it is.
-        if (!player->HasItemCount(packet.read<uint32>(0)))
+        // Only equipped and bag items are restored later, so leave any other
+        // (links, inspected players, keys) as it is.
+        if (!CFBG::IsItemDataResendable(player, packet.read<uint32>(0)))
             return true;
 
         WorldPacket patched(packet);
