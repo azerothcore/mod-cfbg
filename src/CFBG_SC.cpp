@@ -9,9 +9,12 @@
 #include "Chat.h"
 #include "Group.h"
 #include "ObjectAccessor.h"
+#include "Opcodes.h"
 #include "Player.h"
 #include "ReputationMgr.h"
 #include "ScriptMgr.h"
+#include "WorldPacket.h"
+#include "WorldSession.h"
 #include "BattlegroundQueue.h"
 
 // CFBG custom script
@@ -121,6 +124,10 @@ public:
         // this hook; re-send the shown language of a fake applied at login.
         if (sCFBG->GetShownFake(player))
             sCFBG->RefreshShownFake(player);
+        else
+            // The client caches item data on disk. If the fake was cleared
+            // while it was disconnected, it still has the lifted limits.
+            CFBG::ResendRestrictedItemData(player);
     }
 
     void OnPlayerLogout(Player* player) override
@@ -420,6 +427,59 @@ public:
     }
 };
 
+// The client checks an item's race and faction limits against the shown fake
+// race and refuses the player's own items (PvP trinket). Lift those limits in
+// the item data a shown fake receives; the server still checks the real race.
+class CFBG_Server : public ServerScript
+{
+public:
+    CFBG_Server() : ServerScript("CFBG_Server", {
+        SERVERHOOK_CAN_PACKET_SEND
+    }) { }
+
+    bool CanPacketSend(WorldSession* session, WorldPacket const& packet) override
+    {
+        // Set while the patched copy goes through this same hook.
+        static thread_local bool sendingPatched = false;
+
+        // An unknown item is answered with its entry only.
+        if (packet.GetOpcode() != SMSG_ITEM_QUERY_SINGLE_RESPONSE ||
+            packet.size() <= sizeof(uint32) || sendingPatched)
+            return true;
+
+        Player const* player = session->GetPlayer();
+        if (!player || !sCFBG->IsEnableSystem() || !sCFBG->GetShownFake(player))
+            return true;
+
+        // Only own items are restored later, so leave any other (links,
+        // inspected players) as it is.
+        if (!player->HasItemCount(packet.read<uint32>(0)))
+            return true;
+
+        WorldPacket patched(packet);
+        patched.rpos(4 * sizeof(uint32)); // entry, class, subclass, sound
+        std::string name;
+        for (uint8 i = 0; i < 4; ++i)
+            patched >> name;
+
+        // display id, quality, flags
+        std::size_t const flags2Pos = patched.rpos() + 3 * sizeof(uint32);
+        // flags2, buy price, sell price, inventory type, allowable class
+        std::size_t const racePos = flags2Pos + 5 * sizeof(uint32);
+
+        uint32 const flags2 = patched.read<uint32>(flags2Pos);
+        patched.put<uint32>(flags2Pos, flags2 &
+            ~uint32(ITEM_FLAG2_FACTION_HORDE | ITEM_FLAG2_FACTION_ALLIANCE));
+        patched.put<uint32>(racePos, uint32(-1));
+        patched.rpos(0);
+
+        sendingPatched = true;
+        session->SendPacket(&patched);
+        sendingPatched = false;
+        return false;
+    }
+};
+
 // WG constants duplicated here to avoid pulling in BattlefieldWG.h
 static constexpr uint32 WG_SPELL_LIEUTENANT            = 55629;
 static constexpr uint32 WG_NPC_QUEST_PVP_KILL_ALLIANCE = 31086;
@@ -635,6 +695,7 @@ void AddSC_CFBG()
     new CFBG_BG();
     new CFBG_Player();
     new CFBG_Unit();
+    new CFBG_Server();
     new CFBG_Battlefield();
     new CFBG_World();
 }

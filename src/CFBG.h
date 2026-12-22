@@ -186,6 +186,10 @@ public:
     // is applied/cleared.
     void RefreshShownFake(Player* player);
     void MarkShownRaceSent(Player const* player);
+
+    // Re-sends the data of the player's race or faction restricted items.
+    // CFBG_Server lifts the restriction in it while a fake is shown.
+    static void ResendRestrictedItemData(Player* player);
     // Per-tick service of the deferred language spell packet.
     void UpdatePendingLanguageSpell(Player* player);
     void ClearPendingLanguageSpell(Player* player);

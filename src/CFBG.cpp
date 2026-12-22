@@ -18,6 +18,7 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Opcodes.h"
+#include "RaceMgr.h"
 #include "ReputationMgr.h"
 #include "ScriptMgr.h"
 #include "StringConvert.h"
@@ -942,6 +943,8 @@ void CFBG::RefreshShownFake(Player* player)
             itr->second.ShownSession = player->GetSession();
     }
 
+    ResendRestrictedItemData(player);
+
     // The chat box only re-picks its language on a language list change, so
     // the spell must reach the client after the race above. Not every map
     // update sends object updates, so CFBG_Unit reports when the race goes out.
@@ -955,6 +958,34 @@ void CFBG::MarkShownRaceSent(Player const* player)
     auto itr = _pendingLanguageSpellStore.find(player->GetGUID());
     if (itr != _pendingLanguageSpellStore.end())
         itr->second = true;
+}
+
+void CFBG::ResendRestrictedItemData(Player* player)
+{
+    uint32 const playableRaces = sRaceMgr->GetPlayableRaceMask();
+    auto resend = [player, playableRaces](uint8 bag, uint8 slot)
+    {
+        Item const* item = player->GetItemByPos(bag, slot);
+        if (!item)
+            return;
+
+        ItemTemplate const* proto = item->GetTemplate();
+        if (!proto->HasFlag2(ITEM_FLAG2_FACTION_HORDE) &&
+            !proto->HasFlag2(ITEM_FLAG2_FACTION_ALLIANCE) &&
+            (proto->AllowableRace & playableRaces) == playableRaces)
+            return;
+
+        WorldPacket query(CMSG_ITEM_QUERY_SINGLE, 4);
+        query << uint32(proto->ItemId);
+        player->GetSession()->HandleItemQuerySingleOpcode(query);
+    };
+
+    for (uint8 slot = EQUIPMENT_SLOT_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+        resend(INVENTORY_SLOT_BAG_0, slot);
+
+    for (uint8 bag = INVENTORY_SLOT_BAG_START; bag < INVENTORY_SLOT_BAG_END; ++bag)
+        for (uint8 slot = 0; slot < MAX_BAG_SIZE; ++slot)
+            resend(bag, slot);
 }
 
 void CFBG::UpdatePendingLanguageSpell(Player* player)
