@@ -7,9 +7,9 @@
 #ifndef _CFBG_H_
 #define _CFBG_H_
 
-#include "SharedDefines.h"
 #include "DBCEnums.h"
 #include "ObjectGuid.h"
+#include "SharedDefines.h"
 #include <array>
 #include <mutex>
 #include <optional>
@@ -185,6 +185,17 @@ public:
     // spell, so clients that already have the player get them after a fake
     // is applied/cleared.
     void RefreshShownFake(Player* player);
+    void MarkShownRaceSent(Player const* player);
+
+    // Re-sends the data of the player's race or faction restricted items.
+    // CFBG_Server lifts the restriction in it while a fake is shown.
+    static void ResendRestrictedItemData(Player* player);
+    // Whether ResendRestrictedItemData reaches the item: equipped or in the
+    // bags, not in the keyring.
+    static bool IsItemDataResendable(Player const* player, uint32 entry);
+    // Re-sends it to a client that reconnected since the last fake change.
+    void UpdateItemDataSession(Player* player);
+    void ClearItemDataSession(Player* player);
     // Per-tick service of the deferred language spell packet.
     void UpdatePendingLanguageSpell(Player* player);
     void ClearPendingLanguageSpell(Player* player);
@@ -297,9 +308,13 @@ private:
     std::unordered_map<Player*, FakePlayer> _fakePlayerStore;
     mutable std::shared_mutex _fakePlayerLock;
     std::unordered_map<ObjectGuid, TeamId> _wgWarAssignmentStore;
-    // Player updates left before the language spell packet is sent.
-    std::unordered_map<ObjectGuid, uint8> _pendingLanguageSpellStore;
+    // Players waiting for the language spell packet. True once their own
+    // client was sent the race it has to follow.
+    std::unordered_map<ObjectGuid, bool> _pendingLanguageSpellStore;
     std::mutex _pendingLanguageSpellLock;
+    // Session last sent the item data of a fake applied or cleared.
+    std::unordered_map<ObjectGuid, WorldSession const*> _itemDataSessionStore;
+    std::mutex _itemDataSessionLock;
 
     // Per-war native census for ResolveWGWarTeam, reset in ClearWGWarAssignments.
     bool   _wgCensusValid        = false;

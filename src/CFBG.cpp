@@ -5,25 +5,26 @@
  */
 
 #include "CFBG.h"
-#include "CFBGBestSplit.h"
 #include "BattlegroundMgr.h"
 #include "BattlegroundQueue.h"
 #include "BattlegroundUtils.h"
+#include "CFBGBestSplit.h"
 #include "Chat.h"
 #include "Config.h"
 #include "Containers.h"
+#include "GameTime.h"
 #include "Group.h"
 #include "Language.h"
 #include "Log.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Opcodes.h"
+#include "Player.h"
+#include "RaceMgr.h"
 #include "ReputationMgr.h"
 #include "ScriptMgr.h"
 #include "StringConvert.h"
 #include "Tokenize.h"
-#include "GameTime.h"
-#include "Player.h"
 #include "WorldSessionMgr.h"
 #include <shared_mutex>
 
@@ -942,11 +943,89 @@ void CFBG::RefreshShownFake(Player* player)
             itr->second.ShownSession = player->GetSession();
     }
 
+    ResendRestrictedItemData(player);
+    {
+        std::lock_guard lock(_itemDataSessionLock);
+        _itemDataSessionStore[player->GetGUID()] = player->GetSession();
+    }
+
     // The chat box only re-picks its language on a language list change, so
-    // the spell must reach the client after the race above. Object updates go
-    // out at the end of the map update: two player updates later they have.
+    // the spell must reach the client after the race above. Not every map
+    // update sends object updates, so CFBG_Unit reports when the race goes out.
     std::lock_guard lock(_pendingLanguageSpellLock);
-    _pendingLanguageSpellStore[player->GetGUID()] = 2;
+    _pendingLanguageSpellStore[player->GetGUID()] = false;
+}
+
+void CFBG::MarkShownRaceSent(Player const* player)
+{
+    std::lock_guard lock(_pendingLanguageSpellLock);
+    auto itr = _pendingLanguageSpellStore.find(player->GetGUID());
+    if (itr != _pendingLanguageSpellStore.end())
+        itr->second = true;
+}
+
+template <typename Visitor>
+static void VisitEquippedAndBagItems(Player const* player, Visitor&& visitor)
+{
+    auto visitSlot = [player, &visitor](uint8 bag, uint8 slot)
+    {
+        if (Item const* item = player->GetItemByPos(bag, slot))
+            visitor(item->GetTemplate());
+    };
+
+    for (uint8 slot = EQUIPMENT_SLOT_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+        visitSlot(INVENTORY_SLOT_BAG_0, slot);
+
+    for (uint8 bag = INVENTORY_SLOT_BAG_START; bag < INVENTORY_SLOT_BAG_END; ++bag)
+        for (uint8 slot = 0; slot < MAX_BAG_SIZE; ++slot)
+            visitSlot(bag, slot);
+}
+
+bool CFBG::IsItemDataResendable(Player const* player, uint32 entry)
+{
+    bool found = false;
+    VisitEquippedAndBagItems(player, [&found, entry](ItemTemplate const* proto)
+    {
+        found = found || proto->ItemId == entry;
+    });
+
+    return found;
+}
+
+void CFBG::ResendRestrictedItemData(Player* player)
+{
+    uint32 const playableRaces = sRaceMgr->GetPlayableRaceMask();
+    VisitEquippedAndBagItems(player, [player, playableRaces](ItemTemplate const* proto)
+    {
+        if (!proto->HasFlag2(ITEM_FLAG2_FACTION_HORDE) &&
+            !proto->HasFlag2(ITEM_FLAG2_FACTION_ALLIANCE) &&
+            (proto->AllowableRace & playableRaces) == playableRaces)
+            return;
+
+        WorldPacket query(CMSG_ITEM_QUERY_SINGLE, 4);
+        query << uint32(proto->ItemId);
+        player->GetSession()->HandleItemQuerySingleOpcode(query);
+    });
+}
+
+void CFBG::UpdateItemDataSession(Player* player)
+{
+    {
+        std::lock_guard lock(_itemDataSessionLock);
+        auto itr = _itemDataSessionStore.find(player->GetGUID());
+        if (itr == _itemDataSessionStore.end() || itr->second == player->GetSession())
+            return;
+
+        itr->second = player->GetSession();
+    }
+
+    ResendRestrictedItemData(player);
+}
+
+void CFBG::ClearItemDataSession(Player* player)
+{
+    std::lock_guard lock(_itemDataSessionLock);
+    _itemDataSessionStore.erase(player->GetGUID());
 }
 
 void CFBG::UpdatePendingLanguageSpell(Player* player)
@@ -954,7 +1033,7 @@ void CFBG::UpdatePendingLanguageSpell(Player* player)
     {
         std::lock_guard lock(_pendingLanguageSpellLock);
         auto itr = _pendingLanguageSpellStore.find(player->GetGUID());
-        if (itr == _pendingLanguageSpellStore.end() || --itr->second)
+        if (itr == _pendingLanguageSpellStore.end() || !itr->second)
             return;
 
         _pendingLanguageSpellStore.erase(itr);
@@ -968,8 +1047,17 @@ void CFBG::UpdatePendingLanguageSpell(Player* player)
     if (!langDesc || player->HasSpell(langDesc->spell_id))
         return;
 
-    player->SendLearnPacket(langDesc->spell_id,
-        GetShownFake(player) != nullptr);
+    bool const isShown = GetShownFake(player) != nullptr;
+    player->SendLearnPacket(langDesc->spell_id, isShown);
+    if (isShown)
+        return;
+
+    // The chat box leaves the removed language only on a learned one, so show
+    // the player's own again. Needed when no loading screen follows.
+    LanguageDesc const* ownLangDesc =
+        GetLanguageDescByID(GetTeamLanguage(realTeam));
+    if (ownLangDesc && player->HasSpell(ownLangDesc->spell_id))
+        player->SendLearnPacket(ownLangDesc->spell_id, true);
 }
 
 void CFBG::ClearPendingLanguageSpell(Player* player)

@@ -6,13 +6,16 @@
 #include "CFBG.h"
 #include "Battlefield.h"
 #include "BattlefieldMgr.h"
+#include "BattlegroundQueue.h"
 #include "Chat.h"
 #include "Group.h"
 #include "ObjectAccessor.h"
+#include "Opcodes.h"
 #include "Player.h"
 #include "ReputationMgr.h"
 #include "ScriptMgr.h"
-#include "BattlegroundQueue.h"
+#include "WorldPacket.h"
+#include "WorldSession.h"
 
 // CFBG custom script
 class CFBG_BG : public BGScript
@@ -121,11 +124,16 @@ public:
         // this hook; re-send the shown language of a fake applied at login.
         if (sCFBG->GetShownFake(player))
             sCFBG->RefreshShownFake(player);
+        else
+            // The client caches item data on disk. If the fake was cleared
+            // while it was disconnected, it still has the lifted limits.
+            CFBG::ResendRestrictedItemData(player);
     }
 
     void OnPlayerLogout(Player* player) override
     {
         sCFBG->ClearPendingLanguageSpell(player);
+        sCFBG->ClearItemDataSession(player);
 
         if (!sCFBG->IsEnableSystem() || !sCFBG->IsPlayerFake(player))
             return;
@@ -144,8 +152,10 @@ public:
             if (!bf->IsWarTime())
             {
                 sCFBG->ClearFakePlayer(player);
-                // The restore above queued a language spell for this player.
+                // The restore above queued a language spell for this player
+                // and stored their session.
                 sCFBG->ClearPendingLanguageSpell(player);
+                sCFBG->ClearItemDataSession(player);
             }
             else
                 sCFBG->DropFakePlayerRecord(player);
@@ -233,6 +243,8 @@ public:
         if (fake && fake->ShownSession != player->GetSession())
             sCFBG->RefreshShownFake(player);
 
+        // The fake may be gone by then, so this one doesn't need it shown.
+        sCFBG->UpdateItemDataSession(player);
         sCFBG->UpdatePendingLanguageSpell(player);
     }
 
@@ -360,13 +372,15 @@ public:
     bool ShouldTrackValuesUpdatePosByIndex(Unit const* unit,
         uint8 /*updateType*/, uint16 index) override
     {
-        if (!sCFBG->IsEnableSystem() || !unit->IsPlayer())
+        if (!unit->IsPlayer())
             return false;
 
+        // Even while disabled: a live disable clears the fakes, and their
+        // language spell waits for the real race to go out.
         if (index == UNIT_FIELD_BYTES_0)
             return true;
 
-        if (!IsSkillIndex(index))
+        if (!sCFBG->IsEnableSystem() || !IsSkillIndex(index))
             return false;
 
         Player const* player = unit->ToPlayer();
@@ -379,7 +393,7 @@ public:
     }
 
     void OnPatchValuesUpdate(Unit const* unit, ByteBuffer& valuesUpdateBuf,
-        BuildValuesCachePosPointers& posPointers, Player* /*target*/) override
+        BuildValuesCachePosPointers& posPointers, Player* target) override
     {
         if (posPointers.other.empty())
             return;
@@ -387,6 +401,12 @@ public:
         Player const* player = unit->ToPlayer();
         if (!player)
             return;
+
+        // Also needed when a fake is cleared: the real race goes out unpatched.
+        if (target == player)
+            for (auto const& [index, pos] : posPointers.other)
+                if (index == UNIT_FIELD_BYTES_0)
+                    sCFBG->MarkShownRaceSent(player);
 
         FakePlayer const* fake = sCFBG->GetShownFake(player);
         if (!fake)
@@ -411,6 +431,59 @@ public:
 
             valuesUpdateBuf.put<uint32>(pos, value);
         }
+    }
+};
+
+// The client checks an item's race and faction limits against the shown fake
+// race and refuses the player's own items (PvP trinket). Lift those limits in
+// the item data a shown fake receives; the server still checks the real race.
+class CFBG_Server : public ServerScript
+{
+public:
+    CFBG_Server() : ServerScript("CFBG_Server", {
+        SERVERHOOK_CAN_PACKET_SEND
+    }) { }
+
+    bool CanPacketSend(WorldSession* session, WorldPacket const& packet) override
+    {
+        // Set while the patched copy goes through this same hook.
+        static thread_local bool sendingPatched = false;
+
+        // An unknown item is answered with its entry only.
+        if (packet.GetOpcode() != SMSG_ITEM_QUERY_SINGLE_RESPONSE ||
+            packet.size() <= sizeof(uint32) || sendingPatched)
+            return true;
+
+        Player const* player = session->GetPlayer();
+        if (!player || !sCFBG->IsEnableSystem() || !sCFBG->GetShownFake(player))
+            return true;
+
+        // Only equipped and bag items are restored later, so leave any other
+        // (links, inspected players, keys) as it is.
+        if (!CFBG::IsItemDataResendable(player, packet.read<uint32>(0)))
+            return true;
+
+        WorldPacket patched(packet);
+        patched.rpos(4 * sizeof(uint32)); // entry, class, subclass, sound
+        std::string name;
+        for (uint8 i = 0; i < 4; ++i)
+            patched >> name;
+
+        // display id, quality, flags
+        std::size_t const flags2Pos = patched.rpos() + 3 * sizeof(uint32);
+        // flags2, buy price, sell price, inventory type, allowable class
+        std::size_t const racePos = flags2Pos + 5 * sizeof(uint32);
+
+        uint32 const flags2 = patched.read<uint32>(flags2Pos);
+        patched.put<uint32>(flags2Pos, flags2 &
+            ~uint32(ITEM_FLAG2_FACTION_HORDE | ITEM_FLAG2_FACTION_ALLIANCE));
+        patched.put<uint32>(racePos, uint32(-1));
+        patched.rpos(0);
+
+        sendingPatched = true;
+        session->SendPacket(&patched);
+        sendingPatched = false;
+        return false;
     }
 };
 
@@ -629,6 +702,7 @@ void AddSC_CFBG()
     new CFBG_BG();
     new CFBG_Player();
     new CFBG_Unit();
+    new CFBG_Server();
     new CFBG_Battlefield();
     new CFBG_World();
 }
