@@ -185,6 +185,7 @@ public:
     // spell, so clients that already have the player get them after a fake
     // is applied/cleared.
     void RefreshShownFake(Player* player);
+    void MarkShownRaceSent(Player const* player);
     // Per-tick service of the deferred language spell packet.
     void UpdatePendingLanguageSpell(Player* player);
     void ClearPendingLanguageSpell(Player* player);
@@ -297,8 +298,9 @@ private:
     std::unordered_map<Player*, FakePlayer> _fakePlayerStore;
     mutable std::shared_mutex _fakePlayerLock;
     std::unordered_map<ObjectGuid, TeamId> _wgWarAssignmentStore;
-    // Player updates left before the language spell packet is sent.
-    std::unordered_map<ObjectGuid, uint8> _pendingLanguageSpellStore;
+    // Players waiting for the language spell packet. True once their own
+    // client was sent the race it has to follow.
+    std::unordered_map<ObjectGuid, bool> _pendingLanguageSpellStore;
     std::mutex _pendingLanguageSpellLock;
 
     // Per-war native census for ResolveWGWarTeam, reset in ClearWGWarAssignments.

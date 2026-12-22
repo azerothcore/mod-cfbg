@@ -379,7 +379,7 @@ public:
     }
 
     void OnPatchValuesUpdate(Unit const* unit, ByteBuffer& valuesUpdateBuf,
-        BuildValuesCachePosPointers& posPointers, Player* /*target*/) override
+        BuildValuesCachePosPointers& posPointers, Player* target) override
     {
         if (posPointers.other.empty())
             return;
@@ -387,6 +387,12 @@ public:
         Player const* player = unit->ToPlayer();
         if (!player)
             return;
+
+        // Also needed when a fake is cleared: the real race goes out unpatched.
+        if (target == player)
+            for (auto const& [index, pos] : posPointers.other)
+                if (index == UNIT_FIELD_BYTES_0)
+                    sCFBG->MarkShownRaceSent(player);
 
         FakePlayer const* fake = sCFBG->GetShownFake(player);
         if (!fake)

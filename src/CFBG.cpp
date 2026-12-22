@@ -943,10 +943,18 @@ void CFBG::RefreshShownFake(Player* player)
     }
 
     // The chat box only re-picks its language on a language list change, so
-    // the spell must reach the client after the race above. Object updates go
-    // out at the end of the map update: two player updates later they have.
+    // the spell must reach the client after the race above. Not every map
+    // update sends object updates, so CFBG_Unit reports when the race goes out.
     std::lock_guard lock(_pendingLanguageSpellLock);
-    _pendingLanguageSpellStore[player->GetGUID()] = 2;
+    _pendingLanguageSpellStore[player->GetGUID()] = false;
+}
+
+void CFBG::MarkShownRaceSent(Player const* player)
+{
+    std::lock_guard lock(_pendingLanguageSpellLock);
+    auto itr = _pendingLanguageSpellStore.find(player->GetGUID());
+    if (itr != _pendingLanguageSpellStore.end())
+        itr->second = true;
 }
 
 void CFBG::UpdatePendingLanguageSpell(Player* player)
@@ -954,7 +962,7 @@ void CFBG::UpdatePendingLanguageSpell(Player* player)
     {
         std::lock_guard lock(_pendingLanguageSpellLock);
         auto itr = _pendingLanguageSpellStore.find(player->GetGUID());
-        if (itr == _pendingLanguageSpellStore.end() || --itr->second)
+        if (itr == _pendingLanguageSpellStore.end() || !itr->second)
             return;
 
         _pendingLanguageSpellStore.erase(itr);
