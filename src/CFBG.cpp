@@ -25,6 +25,7 @@
 #include "ScriptMgr.h"
 #include "StringConvert.h"
 #include "Tokenize.h"
+#include "WorldConfig.h"
 #include "WorldSessionMgr.h"
 #include <shared_mutex>
 
