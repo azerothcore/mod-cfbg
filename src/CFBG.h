@@ -240,6 +240,7 @@ public:
     // every online player every tick).
     bool HasPendingForget(Player* player) const;
     void UpdateForget(Player* player);
+    void ForgetPlayerAtLogout(Player* player);
     void SendMessageQueue(BattlegroundQueue* bgQueue, Battleground* bg, PvPDifficultyEntry const* bracketEntry, Player* leader);
 
     bool FillPlayersToCFBG(BattlegroundQueue* bgqueue, Battleground* bg, BattlegroundBracketId bracket_id);
@@ -305,7 +306,9 @@ private:
     // applied/cleared on others (Wintergrasp zone change, resurrect).
     // Returned pointers stay valid: nodes survive rehash and only the
     // player's own context erases its entry.
-    std::unordered_map<Player*, FakePlayer> _fakePlayerStore;
+    // Keyed by ObjectGuid rather than Player* so a freed Player can never be
+    // matched through a stale pointer or address reuse.
+    std::unordered_map<ObjectGuid, FakePlayer> _fakePlayerStore;
     mutable std::shared_mutex _fakePlayerLock;
     std::unordered_map<ObjectGuid, TeamId> _wgWarAssignmentStore;
     // Players waiting for the language spell packet. True once their own
@@ -321,7 +324,7 @@ private:
     TeamId _wgMajorityTeam       = TEAM_ALLIANCE;
     uint32 _wgMajorityFairShare  = 0;
     uint32 _wgMajorityNativeKept = 0;
-    std::unordered_map<Player*, bool> _forgetBGPlayersStore;
+    std::unordered_map<ObjectGuid, bool> _forgetBGPlayersStore;
     // Same cross-thread access as _fakePlayerStore (resurrect re-fit).
     mutable std::shared_mutex _forgetBGPlayersLock;
 
