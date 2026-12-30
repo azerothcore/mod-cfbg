@@ -20,6 +20,7 @@
 #include "ObjectMgr.h"
 #include "Opcodes.h"
 #include "Player.h"
+#include "PlayerMovementMgr.h"
 #include "RaceMgr.h"
 #include "ReputationMgr.h"
 #include "ScriptMgr.h"
@@ -470,7 +471,7 @@ void CFBG::BalanceTeamsOnEntry(Battleground* bg, Player* player)
     // The player was already teleported to the provisional base before AddPlayer;
     // move them to the corrected base so they don't spawn at the enemy's.
     Position const* startPos = bg->GetTeamStartPosition(corrected);
-    player->TeleportTo(bg->GetMapId(), startPos->GetPositionX(), startPos->GetPositionY(),
+    player->GetMovementMgr().TeleportTo(bg->GetMapId(), startPos->GetPositionX(), startPos->GetPositionY(),
         startPos->GetPositionZ(), startPos->GetOrientation());
 }
 
@@ -710,7 +711,7 @@ void CFBG::BalanceTeamsAtStart(Battleground* bg)
 
         // Move him from his old base to the smaller side's.
         Position const* startPos = bg->GetTeamStartPosition(smaller);
-        toFlip->TeleportTo(bg->GetMapId(), startPos->GetPositionX(), startPos->GetPositionY(),
+        toFlip->GetMovementMgr().TeleportTo(bg->GetMapId(), startPos->GetPositionX(), startPos->GetPositionY(),
             startPos->GetPositionZ(), startPos->GetOrientation());
 
         LOG_DEBUG("module", "mod-cfbg: BalanceTeamsAtStart flipped {} to {} in instance {} ({}v{})",
