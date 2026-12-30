@@ -790,7 +790,7 @@ void CFBG::SetFakeRaceAndMorph(Player* player)
 
     {
         std::unique_lock lock(_fakePlayerLock);
-        _fakePlayerStore.emplace(player, std::move(fakePlayerInfo));
+        _fakePlayerStore.emplace(player->GetGUID(), std::move(fakePlayerInfo));
     }
     RefreshShownFake(player);
 }
@@ -834,7 +834,7 @@ void CFBG::SetFakeRaceAndMorphForBF(Player* player, TeamId assignedTeam)
 
     {
         std::unique_lock lock(_fakePlayerLock);
-        _fakePlayerStore.emplace(player, std::move(fakePlayerInfo));
+        _fakePlayerStore.emplace(player->GetGUID(), std::move(fakePlayerInfo));
     }
     RefreshShownFake(player);
 }
@@ -884,7 +884,7 @@ void CFBG::ClearFakePlayer(Player* player)
 
     {
         std::unique_lock lock(_fakePlayerLock);
-        _fakePlayerStore.erase(player);
+        if (player) _fakePlayerStore.erase(player->GetGUID());
     }
     RefreshShownFake(player);
 }
@@ -894,7 +894,7 @@ void CFBG::ClearFakePlayer(Player* player)
 void CFBG::DropFakePlayerRecord(Player* player)
 {
     std::unique_lock lock(_fakePlayerLock);
-    _fakePlayerStore.erase(player);
+    if (player) _fakePlayerStore.erase(player->GetGUID());
 }
 
 void CFBG::ReapplyFakePlayer(Player* player)
@@ -940,7 +940,7 @@ void CFBG::RefreshShownFake(Player* player)
 
     {
         std::unique_lock lock(_fakePlayerLock);
-        auto itr = _fakePlayerStore.find(player);
+        auto itr = _fakePlayerStore.find(player->GetGUID());
         if (itr != _fakePlayerStore.end())
             itr->second.ShownSession = player->GetSession();
     }
@@ -1070,16 +1070,18 @@ void CFBG::ClearPendingLanguageSpell(Player* player)
 
 bool CFBG::IsPlayerFake(Player* player)
 {
+    if (!player)
+        return false;
     std::shared_lock lock(_fakePlayerLock);
-    return _fakePlayerStore.contains(player);
+    return _fakePlayerStore.contains(player->GetGUID());
 }
 
 FakePlayer const* CFBG::GetFakePlayer(Player const* player) const
 {
     std::shared_lock lock(_fakePlayerLock);
-    // The store is keyed by Player*; the cast is for the key lookup only.
-    return Acore::Containers::MapGetValuePtr(_fakePlayerStore,
-        const_cast<Player*>(player));
+    if (!player)
+        return nullptr;
+    return Acore::Containers::MapGetValuePtr(_fakePlayerStore, player->GetGUID());
 }
 
 FakePlayer const* CFBG::GetShownFake(Player const* player) const
@@ -1172,25 +1174,42 @@ void CFBG::FitPlayerInTeam(Player* player, Battleground* bg)
 
 void CFBG::SetForgetBGPlayers(Player* player, bool value)
 {
+    if (!player)
+        return;
     std::unique_lock lock(_forgetBGPlayersLock);
-    _forgetBGPlayersStore[player] = value;
+    _forgetBGPlayersStore[player->GetGUID()] = value;
 }
 
 bool CFBG::ShouldForgetBGPlayers(Player* player)
 {
-    std::unique_lock lock(_forgetBGPlayersLock);
-    return _forgetBGPlayersStore[player];
+    if (!player)
+        return false;
+    std::shared_lock lock(_forgetBGPlayersLock);
+    auto const itr = _forgetBGPlayersStore.find(player->GetGUID());
+    return itr != _forgetBGPlayersStore.end() && itr->second;
 }
 
 bool CFBG::HasPendingForget(Player* player) const
 {
+    if (!player)
+        return false;
     std::shared_lock lock(_forgetBGPlayersLock);
-    auto const itr = _forgetBGPlayersStore.find(player);
+    auto const itr = _forgetBGPlayersStore.find(player->GetGUID());
     return itr != _forgetBGPlayersStore.end() && itr->second;
+}
+
+void CFBG::ForgetPlayerAtLogout(Player* player)
+{
+    if (!player)
+        return;
+    std::unique_lock lock(_forgetBGPlayersLock);
+    _forgetBGPlayersStore.erase(player->GetGUID());
 }
 
 void CFBG::DoForgetPlayersInBG(Player* player, Battleground* bg)
 {
+    if (!player || !player->GetSession() || !bg)
+        return;
     for (auto const& itr : bg->GetPlayers())
     {
         // Here we invalidate players in the bg to the added player
@@ -1198,7 +1217,7 @@ void CFBG::DoForgetPlayersInBG(Player* player, Battleground* bg)
         data1 << itr.first;
         player->GetSession()->SendPacket(&data1);
 
-        if (Player* _player = ObjectAccessor::FindPlayer(itr.first))
+        if (Player* _player = ObjectAccessor::FindPlayer(itr.first); _player && _player->GetSession())
         {
             player->GetSession()->SendNameQueryOpcode(_player->GetGUID()); // Send namequery answer instantly if player is available
 

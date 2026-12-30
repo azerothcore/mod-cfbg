@@ -134,6 +134,7 @@ public:
     {
         sCFBG->ClearPendingLanguageSpell(player);
         sCFBG->ClearItemDataSession(player);
+        sCFBG->ForgetPlayerAtLogout(player);
 
         if (!sCFBG->IsEnableSystem() || !sCFBG->IsPlayerFake(player))
             return;
@@ -159,6 +160,11 @@ public:
             }
             else
                 sCFBG->DropFakePlayerRecord(player);
+        }
+        else
+        {
+            // LeaveBattleground() normally clears a BG fake before logout; drop any stale record.
+            sCFBG->DropFakePlayerRecord(player);
         }
     }
 
